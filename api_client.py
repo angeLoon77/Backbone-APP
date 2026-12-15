@@ -21,6 +21,12 @@ class ApiError(Exception):
 class SessionExpired(ApiError):
     """Missing or expired token. The user should log in again."""
 
+
+class RateLimited(ApiError):
+    """HTTP 429: the API refused the request because of too many attempts.
+    Subclasses ApiError, so existing `except ApiError` handlers still catch it;
+    handlers that want a specific message must catch RateLimited first."""
+
 def get_exercises():
     global _exercise_cache
     if _exercise_cache is None:
@@ -99,11 +105,15 @@ def _request(method, path, **kwargs):
     if _token:
         headers["Authorization"] = f"Bearer {_token}"
     try:
-        return requests.request(
+        response = requests.request(
             method, f"{API_URL}{path}", headers=headers, timeout=TIMEOUT, **kwargs
         )
     except requests.RequestException:
         raise ApiError("Could not reach the server")
+    # Handled here, in one place, so every route (login, PRs, exercises...) gets it
+    if response.status_code == 429:
+        raise RateLimited(_error_message(response))
+    return response
 
 
 def _error_message(response):

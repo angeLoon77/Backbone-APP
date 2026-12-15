@@ -78,7 +78,8 @@
         "no_exercises_or_sets": "Nenhum exercício ou série válida encontrada no treino.",
         "invalid_header_format": "Cabeçalho do treino inválido.",
         "empty_workout_text": "O treino não pode estar vazio!",
-        "invalid_workout_format": "Formato de treino inválido. Verifique os exercícios e séries."
+        "invalid_workout_format": "Formato de treino inválido. Verifique os exercícios e séries.",
+        "too_many_attempts": "Muitas tentativas. Aguarde um momento e tente novamente."
     },
     "muscle_groups": {
         "chest": "Peito",

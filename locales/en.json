@@ -78,7 +78,8 @@
         "no_exercises_or_sets": "No valid exercises or sets found in the workout.",
         "invalid_header_format": "Invalid workout header.",
         "empty_workout_text": "Workout text cannot be empty.",
-        "invalid_workout_format": "Invalid workout format. Check the exercises and sets."
+        "invalid_workout_format": "Invalid workout format. Check the exercises and sets.",
+        "too_many_attempts": "Too many attempts. Please wait a moment and try again."
     },
     "muscle_groups": {
         "chest": "Chest",
