@@ -119,9 +119,9 @@ Workouts the parser understands are never sent. Parser feedback is linked to you
 - [x] Report workouts the parser can't understand (`parser_failure` table and `POST /parser-failures`)
 - [x] Exercise name translation stopped working after the move to a database and needs to be reworked
 - [x] Connect different exercise names (translations) to a single output
-- [ ] Privacy notice on the sign-up screen
-- [ ] Limit how many parser reports one user can send per day
+- [x] Limit how many parser reports one user can send per day
 - [ ] Move the workout log (JSON) to the online database
+- [ ] Privacy notice on the sign-up screen
 - [ ] Add a variety of exercises
 
 ## License
