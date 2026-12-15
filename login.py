@@ -200,6 +200,9 @@ def build(page: ft.Page, on_success, initial_message=None):
                 finish(tr.t("that_username_and_password_dont_match"))
                 return
             on_success()
+        except api_client.RateLimited:
+            # Must come before ApiError, because RateLimited is a subclass of it
+            finish(tr.t("too_many_attempts"))
         except ValueError as error:
             finish(tr.t("an_error_occurred_while_processing_your_request"))
         except api_client.ApiError as error:
