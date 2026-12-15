@@ -5,7 +5,7 @@ import api_client as db
 import datetime
 from platformdirs import user_data_dir
 
-folder = user_data_dir(appname="BackBone", appauthor="angeLoon DEV")
+folder = user_data_dir(appname="Backbone", appauthor="angeLoon DEV")
 os.makedirs(folder, exist_ok=True)
 path_workouts = os.path.join(folder, "workouts.json")
 
