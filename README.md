@@ -8,7 +8,7 @@
   A workout tracker for Android and desktop where you just paste your training log and the app does the rest.
 </p>
 
-> 🚧 **Status:** in development (v1.31a). Built solo with Python and Flet.
+> 🚧 **Status:** in development (v1.32a). Built solo with Python and Flet.
 
 ## Why I built it
 
@@ -120,9 +120,9 @@ Workouts the parser understands are never sent. Parser feedback is linked to you
 - [x] Exercise name translation stopped working after the move to a database and needs to be reworked
 - [x] Connect different exercise names (translations) to a single output
 - [x] Limit how many parser reports one user can send per day
+- [x] Add a variety of exercises
 - [ ] Move the workout log (JSON) to the online database
 - [ ] Privacy notice on the sign-up screen
-- [ ] Add a variety of exercises
 
 ## License
 
