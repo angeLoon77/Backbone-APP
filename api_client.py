@@ -13,6 +13,7 @@ _token = None
 _exercise_ids = {}
 _exercise_cache = None
 
+# EXCEPTIONS
 
 class ApiError(Exception):
     """Network error or unexpected API response."""
@@ -20,6 +21,9 @@ class ApiError(Exception):
 
 class SessionExpired(ApiError):
     """Missing or expired token. The user should log in again."""
+
+class ConflictError(ValueError):
+    """HTTP 409: resource already exists (e.g. duplicate username)."""
 
 
 class RateLimited(ApiError):
@@ -55,7 +59,7 @@ def _session_dirs():
     app_data = os.environ.get("FLET_APP_STORAGE_DATA")
     if app_data:
         folders.append(app_data)
-    folders.append(user_data_dir(appname="BackBone", appauthor="angeLoon DEV"))
+    folders.append(user_data_dir(appname="Backbone", appauthor="angeLoon DEV"))
     unique = []
     for folder in folders:
         if folder and folder not in unique:
@@ -83,8 +87,11 @@ def remember_session():
     for folder in _session_dirs():
         try:
             os.makedirs(folder, exist_ok=True)
-            with open(os.path.join(folder, "session.json"), "w", encoding="utf-8") as f:
+            session_path = os.path.join(folder, "session.json")
+            with open(session_path, "w", encoding="utf-8") as f:
                 f.write(payload)
+            if os.name == "posix":
+                os.chmod(session_path, 0o600)
         except OSError:
             continue
 
@@ -100,17 +107,18 @@ def forget_session():
             continue
 
 
-def _request(method, path, **kwargs):
+def _request(method, path, token=None, **kwargs):
     headers = {}
-    if _token:
-        headers["Authorization"] = f"Bearer {_token}"
+    auth_token = _token if token is None else token
+    if auth_token:
+        headers["Authorization"] = f"Bearer {auth_token}"
+    timeout = kwargs.pop("timeout", TIMEOUT)
     try:
         response = requests.request(
-            method, f"{API_URL}{path}", headers=headers, timeout=TIMEOUT, **kwargs
+            method, f"{API_URL}{path}", headers=headers, timeout=timeout, **kwargs
         )
     except requests.RequestException:
         raise ApiError("Could not reach the server")
-    # Handled here, in one place, so every route (login, PRs, exercises...) gets it
     if response.status_code == 429:
         raise RateLimited(_error_message(response))
     return response
@@ -186,18 +194,18 @@ def get_exercise_id(name):
 def get_exercises_by_muscle_group(group):
     return [name for name, muscle_group in get_exercises() if muscle_group == group]
 
-def get_prs_by_muscle_group(user_id, muscle_group):
+def get_prs_by_muscle_group(muscle_group):
     r = _request("GET", f"/prs/group/{quote(muscle_group)}")
     _check(r, (200,))
     return [(p["name"].lower(), p["weight"], p["reps"], p["date"]) for p in r.json()]
 
-def delete_prs_by_exercise(user_id, exercise_id):
+def delete_prs_by_exercise(exercise_id):
     r = _request("DELETE", f"/exercises/{int(exercise_id)}/prs")
     _check(r, (200,))
     return r.json()["deleted"]
 
 
-def add_pr(user_id, exercise_id, weight, reps, date):
+def add_pr(exercise_id, weight, reps, date):
     r = _request(
         "POST",
         "/prs",
@@ -212,7 +220,7 @@ def add_pr(user_id, exercise_id, weight, reps, date):
     return r.json()["pr_id"]
 
 
-def get_prs(user_id):
+def get_prs():
     r = _request("GET", "/prs")
     _check(r, (200,))
     return r.json()
@@ -220,7 +228,8 @@ def get_prs(user_id):
 # PARSER FAILURES
 
 def send_parser_failure(raw_text, reason):
-    if not _token:
+    token = _token
+    if not token:
         return
 
     def _send():

@@ -58,6 +58,7 @@
         "create_account": "Criar conta",
         "create_your_account": "Crie sua conta",
         "username_and_password_are_enough_to_start": "Usuário e senha já bastam para começar",
+        "username_already_exists": "Nome de usuário já existente",
         "already_have_an_account": "Já tem uma conta?",
         "signed_in": "Conectado",
         "that_username_and_password_dont_match": "Usuário ou senha incorretos.",

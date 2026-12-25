@@ -8,7 +8,7 @@
   A workout tracker for Android and desktop where you just paste your training log and the app does the rest.
 </p>
 
-> 🚧 **Status:** in development (v1.33a). Built solo with Python and Flet.
+> 🚧 **Status:** in development (v1.4a). Built solo with Python and Flet.
 
 ## Why I built it
 
@@ -24,46 +24,46 @@ I already log my workouts as plain text in my notes, but it was tiring to figure
 
 ## Features
 
-- **Account:** the app opens on a sign-in screen. Create an account or sign in, and the API keeps your exercises and PRs. If the session expires, Backbone returns to the login screen
+- **Account:** the app opens on a sign-in screen. Create an account or sign in, and the API keeps your PRs and language preference. If the session expires, Backbone returns to the login screen
 - **Paste Workout:** write a workout in free text and the parser extracts exercises, sets, reps and weights
 - **Parser feedback:** when a pasted workout can't be fully understood, the app sends the original text and a short reason to the API in the background, so the parser and the exercise list can be improved. It never blocks the app, and if the request fails nothing happens. See [Parser feedback](#parser-feedback) and [Privacy and data](#privacy-and-data)
-- **Your PRs:** a personal record for each exercise, detected automatically from your logs and stored on your account
+- **Your PRs:** a personal record for each exercise, detected automatically from your logs and stored on your account (with search, summary stats and deletion)
 - **Log PR:** add a PR manually
 - **Next Objectives:** the next target for each exercise, based on your current PR
 - **History:** every logged workout with date and title, expandable and editable. This log still lives on the device
-- **Languages:** interface available in Portuguese and English
+- **Languages:** interface available in Portuguese and English, synced with your account
 
 ## Workout format
 
 ```text
 28/08 - your title
 bench press
+10x 20kg - W
 10x 40kg
 8x 60kg - F, PR (notes)
-10x 100kg - W
 ```
 
 The first line holds the date as day/month and an optional title. Then comes the exercise name, followed by one line per set (`reps x weight`). Tags after the set are optional: `F` for failure, `PR` for personal record, and `W` for a warmup set, which is ignored when detecting a PR. Notes in parentheses are optional.
 
 ## How the online part works
 
-```
+```text
 Backbone app (Flet)  →  Backbone API (Flask)  →  PostgreSQL (Neon)
 ```
 
-The app never talks to the database directly. A database connection string bundled into an Android app could be extracted by anyone, so only the API holds the credentials. The login screen calls the API, receives a signed token, and sends it with each request. The API reads the user from the token, so a user can only see and change their own exercises and PRs.
+The app never talks to the database directly. A database connection string bundled into an Android app could be extracted by anyone, so only the API holds the credentials. The login screen calls the API, receives a signed token, and sends it with each request. The API reads the user from the token, so a user can only see and change their own PRs and account settings.
 
-Accounts, exercises and PRs already go through the hosted API. The pasted workout history is still a local JSON file. The only workout text that reaches the server is what the parser couldn't understand (see below).
+Accounts, the exercise list, PRs and language preferences already go through the hosted API. The pasted workout history is still a local JSON file. The only workout text that reaches the server is what the parser couldn't understand (see below).
 
-The backend lives in its own repository, **`backbone-api`**, which also has the setup instructions (database, `.env` and running the server).
+The backend lives in its own repository, **[Backbone-API](https://github.com/angeLoon77/Backbone-API)**, which also has the setup instructions (database, `.env` and running the server).
 
 ### Parser feedback
 
-```
+```text
 paste workout → parser → issue check → (only if something is wrong) background POST /parser-failures → parser_failure table
 ```
 
-After a workout is parsed, `core.find_parser_issues` looks for problems. If the parser rejects the text outright, that is reported too. Each report carries the original text and a reason. Several reasons can be joined with `; ` and the reason is cut at 200 characters.
+After a pasted workout is parsed, `core.find_parser_issues` looks for problems. If the parser rejects the text outright, that is reported too. Each report carries the original text and a reason. Several reasons can be joined with `; ` and the reason is cut at 200 characters.
 
 | Reason | When it happens |
 | --- | --- |
@@ -98,9 +98,9 @@ Two details of the hosted setup: the API runs behind Render's proxy, so it uses 
 
 | Where | What |
 | --- | --- |
-| On your device | the full workout history (`workouts.json`) |
-| On the server | your account, exercises and PRs |
-| On the server, only when a workout fails to parse | the text you pasted (including notes in parentheses), the reason, your user id and the time |
+| On your device | the full workout history (`workouts.json`), session token (`session.json` / local app preferences) and language preference (`preferences.json`) |
+| On the server | your account, preferred language and PRs |
+| On the server, only when a pasted workout fails to parse | the text you pasted (including notes in parentheses), the reason, your user id and the time |
 
 Workouts the parser understands are never sent. Parser feedback is linked to your account and removed together with it. Automatic deletion of reports older than 30 days is planned (see the roadmap) but not implemented yet.
 
@@ -109,7 +109,8 @@ Workouts the parser understands are never sent. Parser feedback is linked to you
 - **Python**
 - **Flet** (UI, Android and desktop)
 - **requests** (HTTP client the app uses for accounts, exercises, PRs and parser feedback)
-- **Flask**, **Flask-Limiter**, **PostgreSQL / Neon**, **psycopg2**, **bcrypt** (online backend, in `backbone-api`)
+- **platformdirs** (OS-specific local storage paths)
+- **Flask**, **Flask-Limiter**, **PostgreSQL / Neon**, **psycopg2**, **bcrypt** (online backend, in [Backbone-API](https://github.com/angeLoon77/Backbone-API))
 
 ## Project structure
 
@@ -120,7 +121,7 @@ Workouts the parser understands are never sent. Parser feedback is linked to you
 | `core.py` | Processing workouts, logging PRs and objectives |
 | `workout_parser.py` | Parses pasted workouts into structured data |
 | `api_client.py` | HTTP client for the hosted API. This is what the app uses for accounts, exercises and PRs |
-| `translations.py` | PT/EN texts |
+| `i18n.py` / `locales/` | PT/EN translation loader and locale files |
 
 ## Roadmap
 
@@ -132,11 +133,12 @@ Workouts the parser understands are never sent. Parser feedback is linked to you
 - [x] Login screen in the app
 - [x] Switch accounts, exercises and PRs from local SQLite to the API
 - [x] Report workouts the parser can't understand (`parser_failure` table and `POST /parser-failures`)
-- [x] Exercise name translation stopped working after the move to a database and needs to be reworked
+- [x] Rework exercise name translation after moving to the database
 - [x] Connect different exercise names (translations) to a single output
 - [x] Rate limit the API (parser reports per user, login and sign-up per IP)
 - [x] Add a variety of exercises
 - [ ] Move the workout log (JSON) to the online database
+- [ ] Automatically delete parser failure reports older than 30 days
 - [ ] Privacy notice on the sign-up screen
 
 ## License

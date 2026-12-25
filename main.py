@@ -89,9 +89,9 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
     exercise_rows = cached_exercises if cached_exercises is not None else db.get_exercises()
     valid_exercises = [name for name, group in exercise_rows]
     exercise_groups = {name: group for name, group in exercise_rows}
-    prs = cached_prs if cached_prs is not None else db.get_prs(1)
+    prs = cached_prs if cached_prs is not None else db.get_prs()
     if not isinstance(prs, dict):
-        raise db.ApiError("Unexpected PR data from the server")
+        raise db.ApiError(tr.t("unexpected_pr_data"))
 
     page.clean()
     page.title = tr.t("app_title")
@@ -169,7 +169,7 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
         heaviest_value.value = f"{format_weight(info['weight'])} kg"
         heaviest_name.value = tr.t_ex(name)
 
-    def update_pr_logs():   
+    def update_pr_logs():
         refresh_summary()
         pr_search.visible = bool(prs)
         if not prs:
@@ -200,7 +200,7 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
                     except db.SessionExpired:
                         on_session_expired()
                         return
-                    except db.ApiError as error:
+                    except (ValueError, db.ApiError) as error:
                         notify(str(error), ok=False)
                         return
                     update_pr_logs()
@@ -405,17 +405,17 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
         page.pop_dialog()
 
     async def rotate_exercise_hint():
-            while rotating_hint["active"]:
-                await asyncio.sleep(2.5)
-                if not rotating_hint["active"]:
-                    break
-                apply_random_hint()
-                try:
-                    exercise_field.update()
-                    weight_field.update()
-                    reps_field.update()
-                except Exception:
-                    break
+        while rotating_hint["active"]:
+            await asyncio.sleep(2.5)
+            if not rotating_hint["active"]:
+                break
+            apply_random_hint()
+            try:
+                exercise_field.update()
+                weight_field.update()
+                reps_field.update()
+            except Exception:
+                break
 
     log_dialog = ft.AlertDialog(
         modal=True,
@@ -539,7 +539,30 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
 
     workout_field.on_change = sync_counter
 
+    processing_workout = {"active": False}
+    process_spinner = ft.ProgressRing(
+        color=ACCENT, width=20, height=20, stroke_width=2, visible=False
+    )
+    process_button = ft.Button(
+        tr.t("process_workout_button"),
+        icon=ft.Icons.PLAY_ARROW,
+        expand=True,
+        height=48,
+        color=ft.Colors.BLACK,
+        bgcolor=ACCENT,
+        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12)),
+    )
+
+    def set_workout_busy(busy):
+        processing_workout["active"] = busy
+        process_button.disabled = busy
+        workout_field.disabled = busy
+        process_spinner.visible = busy
+        process_button.icon = None if busy else ft.Icons.PLAY_ARROW
+
     def process_pasted_workout(e):
+        if processing_workout["active"]:
+            return
         text = workout_field.value or ""
         if not text.strip():
             notify(tr.t("empty_workout_error"), ok=False)
@@ -559,30 +582,42 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
             db.send_parser_failure(text, "; ".join(issues)[:200])
 
         core.log_workout(core.path_workouts, workout, text)
-        try:
-            logged_prs = core.process_workout(workout, prs, valid_exercises)
-        except db.SessionExpired:
-            on_session_expired()
-            return
-        except db.ApiError as error:
-            notify(str(error), ok=False)
-            return
+        set_workout_busy(True)
+        page.update()
 
-        found_prs = [item for item in logged_prs if item["success"]]
-        failed_prs = [item for item in logged_prs if not item["success"]]
-        if not logged_prs:
-            summary = tr.t("workout_saved")
-        else:
-            summary = tr.t("prs_logged", count=len(found_prs))
-            if failed_prs:
-                summary += tr.t("prs_failed", count=len(failed_prs))
+        def run_processing():
+            try:
+                logged_prs = core.process_workout(workout, prs, valid_exercises)
+            except db.SessionExpired:
+                processing_workout["active"] = False
+                on_session_expired()
+                return
+            except (ValueError, db.ApiError) as error:
+                set_workout_busy(False)
+                update_workout_history()
+                notify(str(error), ok=False)
+                return
 
-        workout_field.value = ""
-        sync_counter()
-        update_pr_logs()
-        update_objectives()
-        update_workout_history()
-        notify(summary, ok=not failed_prs)
+            found_prs = [item for item in logged_prs if item["success"]]
+            failed_prs = [item for item in logged_prs if not item["success"]]
+            if not logged_prs:
+                summary = tr.t("workout_saved")
+            else:
+                summary = tr.t("prs_logged", count=len(found_prs))
+                if failed_prs:
+                    summary += tr.t("prs_failed", count=len(failed_prs))
+
+            workout_field.value = ""
+            sync_counter()
+            update_pr_logs()
+            update_objectives()
+            update_workout_history()
+            set_workout_busy(False)
+            notify(summary, ok=not failed_prs)
+
+        page.run_thread(run_processing)
+
+    process_button.on_click = process_pasted_workout
 
     workout_history = ft.Column(spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)
 
@@ -614,9 +649,33 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
                     width=320,
                 )
                 edit_error = ft.Text("", size=12, color="#ffb4b4", visible=False, width=320)
+                saving_edit = {"active": False}
+                edit_save_button = ft.TextButton(tr.t("save_button"))
+                edit_cancel_button = ft.TextButton(
+                    tr.t("cancel_button"),
+                    on_click=lambda e: page.pop_dialog(),
+                )
+
+                def set_edit_busy(busy):
+                    saving_edit["active"] = busy
+                    edit_save_button.disabled = busy
+                    edit_cancel_button.disabled = busy
+                    edit_field.disabled = busy
 
                 def save_edit(e):
+                    if saving_edit["active"]:
+                        return
                     new_text = edit_field.value or ""
+                    if not new_text.strip():
+                        edit_error.value = tr.t("empty_workout_error")
+                        edit_error.visible = True
+                        page.update()
+                        return
+                    if len(new_text) > MAX_WORKOUT_LENGTH:
+                        edit_error.value = tr.t("workout_too_long", max_length=MAX_WORKOUT_LENGTH)
+                        edit_error.visible = True
+                        page.update()
+                        return
                     try:
                         corrected_workout = wp.parse_any_workout(new_text)
                     except ValueError as err:
@@ -626,23 +685,36 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
                         return
 
                     core.edit_workout_log(core.path_workouts, idx, new_text, corrected_workout)
-                    try:
-                        core.process_workout(corrected_workout, prs, valid_exercises)
-                    except db.SessionExpired:
-                        page.pop_dialog()
-                        on_session_expired()
-                        return
-                    except db.ApiError as error:
-                        edit_error.value = str(error)
-                        edit_error.visible = True
-                        page.update()
-                        return
-
-                    page.pop_dialog()
-                    update_pr_logs()
-                    update_objectives()
-                    update_workout_history()
+                    edit_error.visible = False
+                    set_edit_busy(True)
                     page.update()
+
+                    def run_save():
+                        try:
+                            core.process_workout(corrected_workout, prs, valid_exercises)
+                        except db.SessionExpired:
+                            saving_edit["active"] = False
+                            page.pop_dialog()
+                            on_session_expired()
+                            return
+                        except (ValueError, db.ApiError) as error:
+                            set_edit_busy(False)
+                            update_workout_history()
+                            edit_error.value = str(error)
+                            edit_error.visible = True
+                            page.update()
+                            return
+
+                        saving_edit["active"] = False
+                        page.pop_dialog()
+                        update_pr_logs()
+                        update_objectives()
+                        update_workout_history()
+                        page.update()
+
+                    page.run_thread(run_save)
+
+                edit_save_button.on_click = save_edit
 
                 page.show_dialog(
                     ft.AlertDialog(
@@ -653,10 +725,7 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
                             spacing=8,
                             controls=[edit_field, edit_error],
                         ),
-                        actions=[
-                            ft.TextButton(tr.t("cancel_button"), on_click=lambda e: page.pop_dialog()),
-                            ft.TextButton(tr.t("save_button"), on_click=save_edit),
-                        ],
+                        actions=[edit_cancel_button, edit_save_button],
                     )
                 )
 
@@ -762,18 +831,9 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
                 workout_field,
                 ft.Row([counter], alignment=ft.MainAxisAlignment.END),
                 ft.Row(
-                    [
-                        ft.Button(
-                            tr.t("process_workout_button"),
-                            icon=ft.Icons.PLAY_ARROW,
-                            expand=True,
-                            height=48,
-                            color=ft.Colors.BLACK,
-                            bgcolor=ACCENT,
-                            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=12)),
-                            on_click=process_pasted_workout,
-                        )
-                    ]
+                    [process_spinner, process_button],
+                    spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ],
         ),
@@ -912,36 +972,36 @@ def start_app(page: ft.Page, on_session_expired, on_logout=None, cached_exercise
     )
 
     header = ft.Container(
-            padding=ft.Padding.only(left=20, right=12, top=6, bottom=2),
-            content=ft.Row(
-                [
-                    ft.Column(
-                        [
-                            ft.Text(
-                                "BACKBONE",
-                                size=11,
-                                weight=ft.FontWeight.W_700,
-                                color=ACCENT,
-                                style=ft.TextStyle(letter_spacing=2.4),
-                            ),
-                            section_title,
-                        ],
-                        spacing=0,
-                        expand=True,
-                    ),
-                    lang_button,
-                    add_button,
-                    ft.IconButton(
-                        icon=ft.Icons.LOGOUT,
-                        icon_color=ft.Colors.GREY_500,
-                        tooltip=tr.t("sign_out"),
-                        visible=on_logout is not None,
-                        on_click=lambda e: on_logout(),
-                    ),
-                ],
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-        )
+        padding=ft.Padding.only(left=20, right=12, top=6, bottom=2),
+        content=ft.Row(
+            [
+                ft.Column(
+                    [
+                        ft.Text(
+                            "BACKBONE",
+                            size=11,
+                            weight=ft.FontWeight.W_700,
+                            color=ACCENT,
+                            style=ft.TextStyle(letter_spacing=2.4),
+                        ),
+                        section_title,
+                    ],
+                    spacing=0,
+                    expand=True,
+                ),
+                lang_button,
+                add_button,
+                ft.IconButton(
+                    icon=ft.Icons.LOGOUT,
+                    icon_color=ft.Colors.GREY_500,
+                    tooltip=tr.t("sign_out"),
+                    visible=on_logout is not None,
+                    on_click=lambda e: on_logout(),
+                ),
+            ],
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
     page.add(
         ft.SafeArea(
             expand=True,
@@ -1030,30 +1090,30 @@ def main(page: ft.Page):
         )
 
     def open_app():
-            db.remember_session()
-            page.run_task(save_pref)
+        db.remember_session()
+        page.run_task(save_pref)
+        try:
             try:
-                try:
-                    me = db.get_me()
-                    remote_lang = me.get("preferred_language")
-                    if remote_lang and remote_lang != tr.get_current_language():
-                        tr.load_language(remote_lang)
-                        db.save_language(remote_lang)
-                except db.SessionExpired:
-                    show_login(tr.t("session_expired"))
-                    return
-                except db.ApiError:
-                    pass
-
-                start_app(
-                    page,
-                    on_session_expired=lambda: show_login(tr.t("session_expired")),
-                    on_logout=show_login,
-                )
+                me = db.get_me()
+                remote_lang = me.get("preferred_language")
+                if remote_lang and remote_lang != tr.get_current_language():
+                    tr.load_language(remote_lang)
+                    db.save_language(remote_lang)
             except db.SessionExpired:
                 show_login(tr.t("session_expired"))
-            except db.ApiError as error:
-                show_login(str(error), forget=False)
+                return
+            except db.ApiError:
+                pass
+
+            start_app(
+                page,
+                on_session_expired=lambda: show_login(tr.t("session_expired")),
+                on_logout=show_login,
+            )
+        except db.SessionExpired:
+            show_login(tr.t("session_expired"))
+        except (ValueError, db.ApiError) as error:
+            show_login(str(error), forget=False)
 
     async def boot():
         tr.load_language(db.load_saved_language())

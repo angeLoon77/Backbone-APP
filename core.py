@@ -1,8 +1,9 @@
 import os
 import json
+import datetime
+import math
 import i18n as tr
 import api_client as db
-import datetime
 from platformdirs import user_data_dir
 
 folder = user_data_dir(appname="Backbone", appauthor="angeLoon DEV")
@@ -11,24 +12,26 @@ path_workouts = os.path.join(folder, "workouts.json")
 
 def load_data(path):
     if os.path.exists(path):
-        with open(path, "r") as f:
+        with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
     return {}
 
 def save_data(path, data):
-    with open(path, "w") as f:
-        json.dump(data, f, indent=4)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=4, ensure_ascii=False)
 
 # Function to log a personal record (PR) for a specific exercise, validating the input and updating the PRs dictionary
 
-def log_PR(exercise, weight_input, reps_input, prs, valid_exercises, date=None):
+def log_PR(exercise, weight_input, reps_input, prs, valid_exercises, date=None, refresh=True):
     valid_exercises_lower = [ex.lower() for ex in valid_exercises]
     if exercise not in valid_exercises_lower:
         return False, tr.t("exercise_not_found", exercise=tr.t_ex(exercise))
     try:
         weight = float(weight_input)
         reps = float(reps_input)
-    except ValueError:
+    except (ValueError, TypeError):
+        return False, tr.t("invalid_numeric_value")
+    if not math.isfinite(weight) or not math.isfinite(reps):
         return False, tr.t("invalid_numeric_value")
     if weight < 0 or reps <= 0:
         return False, tr.t("value_min_one")
@@ -48,17 +51,19 @@ def log_PR(exercise, weight_input, reps_input, prs, valid_exercises, date=None):
         date = datetime.date.today().isoformat()
 
     try:
-        db.add_pr(1, exercise_id, weight, reps, date)
-        loaded = db.get_prs(1)
+        db.add_pr(exercise_id, weight, reps, date)
+        if refresh:
+            loaded = db.get_prs()
+            if not isinstance(loaded, dict):
+                return False, tr.t("unexpected_pr_data")
+            prs.clear()
+            prs.update(loaded)
+        else:
+            prs[exercise] = {"weight": weight, "reps": reps, "date": date}
     except db.SessionExpired:
         raise
     except (ValueError, db.ApiError) as error:
         return False, str(error)
-    if not isinstance(loaded, dict):
-        return False, tr.t("unexpected_pr_data")
-
-    prs.clear()
-    prs.update(loaded)
 
     return True, tr.t("pr_saved_success", exercise=tr.t_ex(exercise), weight=f"{weight:g}", reps=reps)
 
@@ -66,10 +71,14 @@ def log_PR(exercise, weight_input, reps_input, prs, valid_exercises, date=None):
 
 def delete_pr(exercise_name,prs):
     exercise_id = db.get_exercise_id(exercise_name)
-    if exercise_id is not None:
-        db.delete_prs_by_exercise(1, exercise_id)
-    prs.clear()
-    prs.update(db.get_prs(1))
+    if exercise_id is None:
+        loaded = db.get_prs()
+        if isinstance(loaded, dict):
+            prs.clear()
+            prs.update(loaded)
+        return prs
+    db.delete_prs_by_exercise(exercise_id)
+    prs.pop(exercise_name, None)
     return prs
 
 # Function to log a workout entry, ensuring no duplicates based on raw text
@@ -147,7 +156,7 @@ def next_goal_calculation(prs):
             goal_weight = current_weight
             goal_reps = current_reps + 1
 
-        next_goal[exercise] =  {"weight": goal_weight, "reps": goal_reps}
+        next_goal[exercise] = {"weight": goal_weight, "reps": goal_reps}
 
     return next_goal
 
@@ -167,6 +176,10 @@ def to_iso_date(date_text):
     except (ValueError, TypeError):
         return None
 
+def _set_weight(s):
+    total = s.get("total_weight")
+    return total if total is not None else s.get("weight")
+
 # Registers a PR when the best valid set of an exercise beats the stored one
 
 def process_workout(workout, prs, valid_exercises):
@@ -182,18 +195,29 @@ def process_workout(workout, prs, valid_exercises):
         eligible = [
             s for s in sets
             if s.get("reps") is not None
+            and _set_weight(s) is not None
             and not any(tag["code"] == "W" for tag in s["tags"])
         ]
         if not eligible:
             continue
 
-        best_set = max(eligible, key=lambda s: (s.get("total_weight") or s.get("weight", 0), s["reps"]))
-        weight = best_set.get("total_weight") or best_set.get("weight")
+        best_set = max(eligible, key=lambda s: (_set_weight(s), s["reps"]))
+        weight = _set_weight(best_set)  
         reps = best_set["reps"]
 
         if beats_current_pr(prs, exercise_name, weight, reps):
-            success, msg = log_PR(exercise_name, str(weight), str(reps), prs, valid_exercises, date)
+            success, msg = log_PR(exercise_name, str(weight), str(reps), prs, valid_exercises, date, refresh=False)
             logged_prs.append({"exercise": exercise_name, "success": success, "message": msg})
+    if any(item["success"] for item in logged_prs):
+        try:
+            loaded = db.get_prs()
+            if isinstance(loaded, dict):
+                prs.clear()
+                prs.update(loaded)
+        except db.SessionExpired:
+            raise
+        except db.ApiError:
+            pass
 
     return logged_prs
 

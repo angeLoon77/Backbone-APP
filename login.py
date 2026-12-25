@@ -190,25 +190,41 @@ def build(page: ft.Page, on_success, initial_message=None):
             set_busy(False)
         page.update()
 
-    def authenticate():
-        name = username.value.strip()
-        secret = password.value
+    def authenticate(name, secret, is_registering):
+        account_created = False
         try:
-            if registering["value"]:
+            if is_registering:
                 api_client.register(name, secret)
+                account_created = True
             if not api_client.login(name, secret):
+                if account_created:
+                    registering["value"] = False
+                    apply_mode()
                 finish(tr.t("that_username_and_password_dont_match"))
                 return
-            on_success()
         except api_client.RateLimited:
-            # Must come before ApiError, because RateLimited is a subclass of it
+            if account_created:
+                registering["value"] = False
+                apply_mode()
             finish(tr.t("too_many_attempts"))
+            return
+        except api_client.ConflictError:
+            finish(tr.t("username_already_exists"))
+            return
         except ValueError as error:
+            finish(str(error) or tr.t("an_error_occurred_while_processing_your_request"))
+            return
+        except api_client.ApiError:
+            if account_created:
+                registering["value"] = False
+                apply_mode()
             finish(tr.t("an_error_occurred_while_processing_your_request"))
-        except api_client.ApiError as error:
-            finish(tr.t("an_error_occurred_while_processing_your_request"))
+            return
+
+        on_success()
 
     def submit(e):
+
         if signed_in["value"] or submit_button.disabled:
             return
         message = validation_error()
@@ -216,10 +232,13 @@ def build(page: ft.Page, on_success, initial_message=None):
             show_status(message)
             page.update()
             return
+        name = (username.value or "").strip()
+        secret = password.value or ""
+        is_registering = registering["value"]
         set_busy(True)
         hide_status()
         page.update()
-        page.run_thread(authenticate)
+        page.run_thread(authenticate, name, secret, is_registering)
 
     def on_edit(e):
         if status.visible and not signed_in["value"]:
