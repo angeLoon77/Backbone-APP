@@ -137,8 +137,8 @@ Workouts the parser understands are never sent. Parser feedback is linked to you
 - [x] Connect different exercise names (translations) to a single output
 - [x] Rate limit the API (parser reports per user, login and sign-up per IP)
 - [x] Add a variety of exercises
+- [x] Automatically delete parser failure reports older than 60 days
 - [ ] Move the workout log (JSON) to the online database
-- [ ] Automatically delete parser failure reports older than 30 days
 - [ ] Privacy notice on the sign-up screen
 
 ## License
