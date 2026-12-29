@@ -131,6 +131,19 @@ def _error_message(response):
         return "Unexpected error"
 
 
+def _parse_json(response, required_keys=(), expected_type=None):
+    try:
+        data = response.json()
+    except ValueError:
+        raise ApiError("Unexpected response from server")
+    if expected_type is not None and not isinstance(data, expected_type):
+        raise ApiError("Unexpected response from server")
+    if required_keys:
+        if not isinstance(data, dict) or any(k not in data for k in required_keys):
+            raise ApiError("Unexpected response from server")
+    return data
+
+
 def _check(response, ok_codes):
     if response.status_code in ok_codes:
         return
@@ -156,7 +169,7 @@ def _to_iso(date):
 def register(username, password):
     r = _request("POST", "/register", json={"username": username, "password": password})
     if r.status_code == 201:
-        return r.json()["user_id"]
+        return _parse_json(r, ("user_id",))["user_id"]
     if r.status_code in (400, 409):
         raise ValueError(_error_message(r))
     raise ApiError(_error_message(r))
@@ -165,7 +178,7 @@ def register(username, password):
 def login(username, password):
     r = _request("POST", "/login", json={"username": username, "password": password})
     if r.status_code == 200:
-        set_token(r.json()["token"])
+        set_token(_parse_json(r, ("token",))["token"])
         return True
     if r.status_code == 401:
         return False
@@ -179,10 +192,22 @@ def init_db():
 def _fetch_exercises():
     r = _request("GET", "/exercises")
     _check(r, (200,))
-    data = r.json()
+    data = _parse_json(r, expected_type=list)
+    ids = {}
+    rows = []
+    for ex in data:
+        if (
+            not isinstance(ex, dict)
+            or not all(k in ex for k in ("name", "id", "muscle_group"))
+            or not isinstance(ex["name"], str)
+        ):
+            raise ApiError("Unexpected response from server")
+        name = ex["name"].lower()
+        ids[name] = ex["id"]
+        rows.append((name, ex["muscle_group"]))
     _exercise_ids.clear()
-    _exercise_ids.update({ex["name"].lower(): ex["id"] for ex in data})
-    return [(ex["name"].lower(), ex["muscle_group"]) for ex in data]
+    _exercise_ids.update(ids)
+    return rows
 
 
 def get_exercise_id(name):
@@ -197,12 +222,22 @@ def get_exercises_by_muscle_group(group):
 def get_prs_by_muscle_group(muscle_group):
     r = _request("GET", f"/prs/group/{quote(muscle_group)}")
     _check(r, (200,))
-    return [(p["name"].lower(), p["weight"], p["reps"], p["date"]) for p in r.json()]
+    data = _parse_json(r, expected_type=list)
+    rows = []
+    for p in data:
+        if (
+            not isinstance(p, dict)
+            or not all(k in p for k in ("name", "weight", "reps", "date"))
+            or not isinstance(p["name"], str)
+        ):
+            raise ApiError("Unexpected response from server")
+        rows.append((p["name"].lower(), p["weight"], p["reps"], p["date"]))
+    return rows
 
 def delete_prs_by_exercise(exercise_id):
     r = _request("DELETE", f"/exercises/{int(exercise_id)}/prs")
     _check(r, (200,))
-    return r.json()["deleted"]
+    return _parse_json(r, ("deleted",))["deleted"]
 
 
 def add_pr(exercise_id, weight, reps, date):
@@ -217,13 +252,13 @@ def add_pr(exercise_id, weight, reps, date):
         },
     )
     _check(r, (201,))
-    return r.json()["pr_id"]
+    return _parse_json(r, ("pr_id",))["pr_id"]
 
 
 def get_prs():
     r = _request("GET", "/prs")
     _check(r, (200,))
-    return r.json()
+    return _parse_json(r, expected_type=dict)
 
 # PARSER FAILURES
 
@@ -272,7 +307,7 @@ def save_language(language: str) -> None:
 def get_me() -> dict:
     r = _request("GET", "/me")
     _check(r, (200,))
-    return r.json()
+    return _parse_json(r, expected_type=dict)
 
 
 def update_user_language(language: str) -> bool:
